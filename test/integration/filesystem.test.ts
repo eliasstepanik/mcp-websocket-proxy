@@ -252,7 +252,7 @@ describe('filesystem config rules', () => {
     });
     expect(check.errors).toEqual([]);
     expect(check.config?.filesystem.enabled).toBe(true);
-    expect([...check.config?.servers.keys() ?? []]).toEqual(['memory', 'postgres']);
+    expect([...check.config?.servers.keys() ?? []]).toEqual(['memory', 'postgres', 'chrome-mcp-server']);
   });
 
   it('rejects an enabled filesystem server with no roots', () => {

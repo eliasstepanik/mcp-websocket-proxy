@@ -40,12 +40,17 @@ async function waitFor(predicate: () => boolean, label: string, timeoutMs = 10_0
   }
 }
 
+/**
+ * Whether `pid` exists. `EPERM` means it exists but belongs to someone else
+ * (pid 1 when the tests run as a normal user, as on GitHub's runners), so only
+ * `ESRCH` and friends count as gone.
+ */
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -146,7 +151,8 @@ describe('killProcessTree (no-op cases)', () => {
     // pid 1 (init / docker-init) must never be killed either: it takes the whole
     // machine or container down. Still alive here to prove it.
     await expect(killProcessTree(1)).resolves.toBeUndefined();
-    expect(isAlive(1)).toBe(true);
+    // Windows has no pid 1, so there is nothing to observe there.
+    if (POSIX) expect(isAlive(1)).toBe(true);
   });
 });
 
