@@ -210,7 +210,7 @@ export class LocalMcpServer implements Upstream {
         });
       }
       // An HTTP server that went away (connection refused) or forgot our session
-      // (404) will not recover on its own: drop the connection so the supervisor
+      // (404, or a 400 naming the session) will not recover on its own: drop the connection so the supervisor
       // reconnects with backoff, and report it as `server_down`.
       if (this.options.url && this.client === client && isHttpConnectionLoss(error)) {
         void client.close().catch(() => undefined);
@@ -442,9 +442,21 @@ export class LocalMcpServer implements Upstream {
   }
 }
 
-/** Errors that mean an HTTP upstream is gone or has dropped our session. */
-function isHttpConnectionLoss(error: unknown): boolean {
-  if (error instanceof StreamableHTTPError) return error.code === 404;
+/**
+ * Errors that mean an HTTP upstream is gone or has dropped our session.
+ *
+ * The spec answers an unknown session id with 404, but servers in the wild use
+ * 400 instead: the Chrome MCP extension (`127.0.0.1:12306/mcp`) answers
+ * `{"error":"Invalid MCP request or session."}` once it has restarted, and the
+ * SDK's own examples say "No valid session ID provided". A 400 that names the
+ * session is treated as a lost session too; any other 400 is an ordinary
+ * upstream error and is relayed.
+ */
+export function isHttpConnectionLoss(error: unknown): boolean {
+  if (error instanceof StreamableHTTPError) {
+    if (error.code === 404) return true;
+    return error.code === 400 && /session/i.test(error.message);
+  }
   if (error instanceof McpError) return false;
   // `fetch` reports a refused/reset connection as a TypeError ("fetch failed").
   return error instanceof TypeError;
