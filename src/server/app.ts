@@ -98,6 +98,9 @@ export interface App {
 /** `/mcp/<name>` (an optional trailing slash is tolerated). */
 const MCP_ROUTE_RE = /^\/mcp\/([^/?#]+)\/?$/;
 
+/** How long {@link App.close} waits for a tunnel to answer its close frame before terminating it. */
+const CLOSE_GRACE_MS = 1_000;
+
 /**
  * The `list_changed` notification a capability implies, and where to read the flag.
  * Used to synthesise the notifications a server could not send while it was down
@@ -369,14 +372,24 @@ export function createApp(options: AppOptions): App {
     offRegistry();
     await Promise.all([...endpoints.values()].map((endpoint) => endpoint.close()));
     endpoints.clear();
+    // Ask every tunnel to close, but do not wait for a peer that never answers
+    // the close frame: `ws` would hold the socket for its own 30 s close
+    // timeout. After a short grace period the socket is terminated.
     await Promise.all(
       [...wss.clients].map(
         (ws) =>
           new Promise<void>((resolve) => {
-            ws.once('close', () => resolve());
+            const timer = setTimeout(() => ws.terminate(), CLOSE_GRACE_MS);
+            timer.unref();
+            ws.once('close', () => {
+              clearTimeout(timer);
+              resolve();
+            });
             try {
               ws.close(1001, 'server shutting down');
             } catch {
+              clearTimeout(timer);
+              ws.terminate();
               resolve();
             }
           }),
@@ -384,6 +397,8 @@ export function createApp(options: AppOptions): App {
     );
     await new Promise<void>((resolve, reject) => {
       httpServer.close((error) => (error ? reject(error) : resolve()));
+      // Keep-alive and half-finished requests must not hold the shutdown open.
+      httpServer.closeAllConnections();
     });
     tunnelsBySocket.clear();
     trackedByClient.clear();
